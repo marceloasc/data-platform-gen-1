@@ -1,4 +1,10 @@
-ALTER VIEW [analytics].[calendar] AS 
+SET ANSI_NULLS ON;
+GO
+
+SET QUOTED_IDENTIFIER ON;
+GO
+
+CREATE OR ALTER VIEW [analytics].[calendar] AS 
 
 with year_table as (
 	select 

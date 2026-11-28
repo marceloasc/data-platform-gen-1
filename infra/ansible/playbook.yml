@@ -1,0 +1,329 @@
+- name: Instalar e configurar SQL Server 2025
+  hosts: all
+  connection: local
+  become: true
+
+  vars:
+    mssql_port: 1433
+    mssql_database: AdventureWorks
+    mssql_backup_source: /home/database/data/AdventureWorks2025.bak
+    mssql_backup_dir: /var/opt/mssql/backup
+    mssql_backup_path: /var/opt/mssql/backup/AdventureWorks2025.bak
+    mssql_data_path: /var/opt/mssql/data
+    mssql_sqlcmd_path: /opt/mssql-tools18/bin/sqlcmd
+    mssql_scripts_dir: /home/database/scripts
+    mssql_scripts:
+      - schema.sql
+      - view_calendar.sql
+      - view_operation.sql
+
+  tasks:
+    # -------------------------------------------
+    # Validar configurações
+    # -------------------------------------------
+
+    - name: Validar senha do SQL Server
+      ansible.builtin.assert:
+        that:
+          - mssql_password | length >= 8
+        fail_msg: "Defina MSSQL_SA_PASSWORD com uma senha válida."
+      no_log: true
+
+    # -------------------------------------------
+    # Instalar dependências
+    # -------------------------------------------
+
+    - name: Instalar dependências
+      ansible.builtin.apt:
+        name:
+          - curl
+          - gnupg
+          - ca-certificates
+          - apt-transport-https
+        state: present
+        update_cache: true
+
+    # -------------------------------------------
+    # Configurar repositórios Microsoft
+    # -------------------------------------------
+
+    - name: Baixar chave GPG da Microsoft
+      ansible.builtin.get_url:
+        url: https://packages.microsoft.com/keys/microsoft.asc
+        dest: /tmp/microsoft.asc
+        mode: "0644"
+
+    - name: Registrar chave GPG da Microsoft
+      ansible.builtin.command:
+        cmd: >
+          gpg --batch --yes --dearmor
+          -o /usr/share/keyrings/microsoft-prod.gpg
+          /tmp/microsoft.asc
+      args:
+        creates: /usr/share/keyrings/microsoft-prod.gpg
+
+    - name: Adicionar repositório SQL Server 2025
+      ansible.builtin.get_url:
+        url: https://packages.microsoft.com/config/ubuntu/24.04/mssql-server-2025.list
+        dest: /etc/apt/sources.list.d/mssql-server-2025.list
+        mode: "0644"
+
+    - name: Adicionar repositório Microsoft
+      ansible.builtin.get_url:
+        url: https://packages.microsoft.com/config/ubuntu/24.04/prod.list
+        dest: /etc/apt/sources.list.d/microsoft-prod.list
+        mode: "0644"
+
+    # -------------------------------------------
+    # Instalar SQL Server e ferramentas
+    # -------------------------------------------
+
+    - name: Instalar SQL Server 2025 e ferramentas
+      ansible.builtin.apt:
+        name:
+          - mssql-server
+          - mssql-tools18
+          - unixodbc-dev
+        state: present
+        update_cache: true
+      environment:
+        ACCEPT_EULA: "Y"
+        DEBIAN_FRONTEND: noninteractive
+
+    # -------------------------------------------
+    # Configurar instância SQL Server
+    # -------------------------------------------
+
+    - name: Verificar configuração inicial
+      ansible.builtin.stat:
+        path: /var/opt/mssql/data/master.mdf
+      register: mssql_master
+
+    - name: Executar setup SQL Server Developer
+      ansible.builtin.command:
+        cmd: /opt/mssql/bin/mssql-conf -n setup
+      environment:
+        ACCEPT_EULA: "Y"
+        MSSQL_PID: "Developer"
+        MSSQL_SA_PASSWORD: "{{ mssql_password }}"
+        MSSQL_TCP_PORT: "{{ mssql_port | string }}"
+      when: not mssql_master.stat.exists
+      no_log: true
+
+    # -------------------------------------------
+    # Configurar porta TCP
+    # -------------------------------------------
+
+    - name: Configurar porta TCP do SQL Server
+      community.general.ini_file:
+        path: /var/opt/mssql/mssql.conf
+        section: network
+        option: tcpport
+        value: "{{ mssql_port | string }}"
+        mode: "0644"
+      notify: Reiniciar SQL Server
+
+    # -------------------------------------------
+    # Configurar serviço
+    # -------------------------------------------
+
+    - name: Habilitar e iniciar SQL Server
+      ansible.builtin.systemd_service:
+        name: mssql-server
+        enabled: true
+        state: started
+
+    # -------------------------------------------
+    # Adicionar ferramentas ao PATH
+    # -------------------------------------------
+
+    - name: Adicionar ferramentas SQL Server ao PATH
+      ansible.builtin.copy:
+        dest: /etc/profile.d/mssql-tools.sh
+        content: |
+          export PATH="$PATH:/opt/mssql-tools18/bin"
+        owner: root
+        group: root
+        mode: "0644"
+
+    # -------------------------------------------
+    # Validar serviço
+    # -------------------------------------------
+
+    - name: Aplicar alterações pendentes
+      ansible.builtin.meta: flush_handlers
+
+    - name: Aguardar SQL Server na porta TCP
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ mssql_port }}"
+        delay: 5
+        timeout: 180
+
+    - name: Verificar estado do serviço
+      ansible.builtin.command:
+        cmd: systemctl is-active mssql-server
+      register: mssql_status
+      changed_when: false
+
+    - name: Exibir resultado
+      ansible.builtin.debug:
+        msg: "SQL Server 2025 instalado. Serviço: {{ mssql_status.stdout }}"
+  
+    # -------------------------------------------
+    # Restaurar banco de dados AdventureWorks
+    # -------------------------------------------
+
+    - name: Verificar existência do backup de origem
+      ansible.builtin.stat:
+        path: "{{ mssql_backup_source }}"
+      register: mssql_backup_source_stat
+
+    - name: Validar backup de origem
+      ansible.builtin.assert:
+        that:
+          - mssql_backup_source_stat.stat.exists
+          - mssql_backup_source_stat.stat.isreg
+        fail_msg: "Arquivo de backup não encontrado."
+
+    - name: Criar diretório de backups do SQL Server
+      ansible.builtin.file:
+        path: "{{ mssql_backup_dir }}"
+        state: directory
+        owner: mssql
+        group: mssql
+        mode: "0750"
+
+    - name: Copiar backup para o disco local da VM
+      ansible.builtin.copy:
+        src: "{{ mssql_backup_source }}"
+        dest: "{{ mssql_backup_path }}"
+        remote_src: true
+        owner: mssql
+        group: mssql
+        mode: "0640"
+
+    - name: Verificar acesso do SQL Server ao backup
+      ansible.builtin.command:
+        argv:
+          - sudo
+          - -u
+          - mssql
+          - test
+          - -r
+          - "{{ mssql_backup_path }}"
+      changed_when: false
+
+    - name: Verificar existência do banco de dados
+      ansible.builtin.command:
+        argv:
+          - "{{ mssql_sqlcmd_path }}"
+          - -S
+          - "localhost,{{ mssql_port }}"
+          - -U
+          - sa
+          - -C
+          - -b
+          - -h
+          - "-1"
+          - -W
+          - -Q
+          - >
+            SET NOCOUNT ON;
+            SELECT COUNT(*)
+            FROM sys.databases
+            WHERE name = N'{{ mssql_database }}';
+      environment:
+        SQLCMDPASSWORD: "{{ mssql_password }}"
+      register: mssql_database_exists
+      changed_when: false
+      no_log: true
+    
+    - name: Restaurar banco de dados AdventureWorks
+      ansible.builtin.command:
+        argv:
+          - "{{ mssql_sqlcmd_path }}"
+          - -S
+          - "localhost,{{ mssql_port }}"
+          - -U
+          - sa
+          - -C
+          - -b
+          - -Q
+          - >
+            RESTORE DATABASE [{{ mssql_database }}]
+            FROM DISK = N'{{ mssql_backup_path }}'
+            WITH
+              MOVE N'AdventureWorks'
+                TO N'{{ mssql_data_path }}/{{ mssql_database }}.mdf',
+              MOVE N'AdventureWorks_log'
+                TO N'{{ mssql_data_path }}/{{ mssql_database }}_log.ldf',
+              RECOVERY,
+              STATS = 10;
+      environment:
+        SQLCMDPASSWORD: "{{ mssql_password }}"
+      when: mssql_database_exists.stdout | trim == "0"
+      no_log: true
+
+    - name: Validar estado do banco de dados restaurado
+      ansible.builtin.command:
+        argv:
+          - "{{ mssql_sqlcmd_path }}"
+          - -S
+          - "localhost,{{ mssql_port }}"
+          - -U
+          - sa
+          - -C
+          - -b
+          - -h
+          - "-1"
+          - -W
+          - -Q
+          - >
+            SET NOCOUNT ON;
+            SELECT state_desc
+            FROM sys.databases
+            WHERE name = N'{{ mssql_database }}';
+      environment:
+        SQLCMDPASSWORD: "{{ mssql_password }}"
+      register: mssql_database_status
+      changed_when: false
+      failed_when: >
+        mssql_database_status.rc != 0 or
+        mssql_database_status.stdout | trim != "ONLINE"
+      no_log: true
+
+    - name: Exibir resultado da restauração
+      ansible.builtin.debug:
+        msg: "Banco de dados {{ mssql_database }} disponível e ONLINE."
+    
+    # -------------------------------------------
+    # Criar schema e views analíticas
+    # -------------------------------------------
+
+    - name: Criar schema e views analíticas
+      ansible.builtin.command:
+        argv:
+          - "{{ mssql_sqlcmd_path }}"
+          - -S
+          - "localhost,{{ mssql_port }}"
+          - -U
+          - sa
+          - -C
+          - -b
+          - -I
+          - -d
+          - "{{ mssql_database }}"
+          - -i
+          - "{{ mssql_scripts_dir }}/{{ item }}"
+      environment:
+        SQLCMDPASSWORD: "{{ mssql_password }}"
+      loop: "{{ mssql_scripts }}"
+      register: mssql_scripts_result
+      no_log: true
+
+  handlers:
+    - name: Reiniciar SQL Server
+      ansible.builtin.systemd_service:
+        name: mssql-server
+        state: restarted

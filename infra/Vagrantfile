@@ -1,0 +1,47 @@
+require "dotenv" 
+
+env_path = File.expand_path("../.env", __dir__)
+
+Dotenv.load(env_path)
+
+Vagrant.configure("2") do |config|
+
+  # box
+  config.vm.box              = "dbserver"
+  config.vm.box_url          = "https://github.com/marceloasc/data-platform-gen-1/releases/download/v0.1.0/server.box"
+  config.vm.box_check_update = false
+  config.vm.box_architecture = "amd64"
+
+  #communicator
+  config.vm.communicator = "ssh"
+  config.ssh.insert_key  = true
+  
+  # provider
+  config.vm.provider "virtualbox" do |vb|
+    vb.name   = "data-platform-g1-db-server"
+    vb.memory = "4096"
+    vb.cpus   = "4"
+  end
+
+  # network
+  config.vm.network "forwarded_port",
+    guest:        1433,
+    host:         14330,
+    host_ip:      "127.0.0.1",
+    protocol:     "tcp",
+    auto_correct: false
+
+  # volumes
+  config.vm.synced_folder "../database", "/home/database/", create: true
+  
+  # provision
+  config.vm.provision "ansible_local" do |ansible|
+    ansible.install        = true
+    ansible.install_mode   = ":default"
+    ansible.limit          = "all"
+    ansible.playbook       = "ansible/playbook.yml"
+    ansible.config_file    = "ansible/ansible.cfg"
+    ansible.extra_vars     = {mssql_password: ENV.fetch("DATABASE_PASSWORD")}
+  end
+
+end

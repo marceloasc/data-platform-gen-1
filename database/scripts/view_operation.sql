@@ -1,4 +1,10 @@
-create view [analytics].[operation] as 
+SET ANSI_NULLS ON;
+GO
+
+SET QUOTED_IDENTIFIER ON;
+GO
+
+CREATE OR ALTER VIEW [analytics].[operation] AS 
 
 with products as (
 	select distinct
