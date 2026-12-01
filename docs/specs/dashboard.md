@@ -1,4 +1,4 @@
-# Especificação Funcional --- Visão Geral da Operação AdventureWorks
+# Especificação funcional do painel de visão geral da operação da AdventureWorks
 
 **Arquivo:** `Relatório_Operacional.xlsx`\
 **Fonte:** banco transacional AdventureWorks\
@@ -116,7 +116,7 @@ A origem que alimentará o dashboard deverá disponibilizar, no mínimo:
 
 ### Calendário
 
-Derivado de `OrderDate`: - Ano - Número do mês - Mês - Ano/Mês
+Os campos do calendário derivam de `OrderDate` e indicam o ano, o número do mês, o nome do mês e a combinação de ano e mês.
 
 ------------------------------------------------------------------------
 
@@ -224,7 +224,7 @@ Todos os filtros devem atualizar os KPIs e as visualizações aplicáveis.
 
 ## 7. Organização da aba
 
-A organização deverá priorizar duas visualizações de maior destaque: **Evolução do faturamento** e **Faturamento por território**. Ambas deverão ocupar toda a largura disponível da área de visualizações.
+As visualizações **Evolução do faturamento** e **Faturamento por território** deverão ter destaque na aba. Ambas deverão ocupar toda a largura disponível da área de visualizações.
 
 Abaixo do mapa, as visualizações **Faturamento por categoria**, **Top 10 produtos** e **Faturamento por vendedor** deverão ser dispostas lado a lado, alinhadas horizontalmente e com dimensões equivalentes.
 
@@ -257,13 +257,13 @@ Abaixo do mapa, as visualizações **Faturamento por categoria**, **Top 10 produ
 `SalesOrderHeader` possui uma linha por pedido, enquanto
 `SalesOrderDetail` possui uma ou mais linhas por pedido.
 
-Por isso:
+Por isso, a contagem deve considerar os identificadores distintos dos pedidos.
 
 ``` text
 Pedidos = COUNT(DISTINCT SalesOrderID)
 ```
 
-e nunca simplesmente `COUNT(SalesOrderID)` após o join com os itens.
+Após a junção com os itens, `COUNT(SalesOrderID)` contaria o mesmo pedido uma vez por item.
 
 ### Faturamento
 
@@ -273,13 +273,13 @@ O faturamento comercial utilizado no dashboard será:
 SUM(SalesOrderDetail.LineTotal)
 ```
 
-`LineTotal` representa o valor da linha após aplicação do desconto.
+`LineTotal` representa o valor da linha após a aplicação do desconto.
 
 ### Métricas do cabeçalho
 
 Campos como `TaxAmt`, `Freight` e `TotalDue` não fazem parte dos KPIs
 desta versão. Caso sejam adicionados futuramente, não poderão ser
-somados diretamente após o join entre `SalesOrderHeader` e
+somados diretamente após a junção entre `SalesOrderHeader` e
 `SalesOrderDetail`, pois seriam repetidos por item do pedido.
 
 ### Top 10
